@@ -37,6 +37,7 @@ jobs:
           dependencies: '"hard"'
           extra-packages: |
             any::pkgdown
+            BH@1.87.0-1
             any::knitr
             any::rmarkdown
             any::logging
