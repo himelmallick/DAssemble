@@ -45,7 +45,8 @@ SVG_prepare_input <- function(features,
     if (is.null(colnames(counts))) {
       colnames(counts) <- paste0("spot", seq_len(ncol(counts)))
     }
-    if (is.null(metadata)) {
+    metadata_given <- !is.null(metadata)
+    if (!metadata_given) {
       metadata <- data.frame(row.names = colnames(counts))
     }
     if (!is.data.frame(metadata)) {
@@ -54,7 +55,8 @@ SVG_prepare_input <- function(features,
     if (nrow(metadata) != ncol(counts)) {
       stop("`metadata` must have one row per spot (row of `features`).")
     }
-    if (!is.null(rownames(features)) && !is.null(rownames(metadata)) &&
+    if (metadata_given && !is.null(rownames(features)) &&
+        !is.null(rownames(metadata)) &&
         !identical(as.character(rownames(features)), rownames(metadata)) &&
         !all(rownames(metadata) == as.character(seq_len(nrow(metadata))))) {
       stop("`features` and `metadata` must have identical rownames.")

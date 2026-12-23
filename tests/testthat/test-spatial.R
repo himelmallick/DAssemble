@@ -339,3 +339,18 @@ test_that("KS uses every spot by default and refuses very large inputs", {
   expect_error(SVG_fit_enhancer_KS(big, cbind(seq_len(20001), 1), NULL),
                "max_spots")
 })
+
+test_that("spatial DAssemble accepts a table without spot names or metadata", {
+  set.seed(11)
+  n <- 120
+  xy <- cbind(runif(n), runif(n))
+  m <- matrix(rpois(10 * n, 5), n, dimnames = list(NULL, paste0("g", 1:10)))
+  features <- as.data.frame(m)                 # automatic row names "1".."n"
+  fit <- DAssemble(features, coords = xy, enhancers = "WLX")
+  expect_equal(nrow(fit$res), 10L)
+  # metadata given with mismatched spot names is still rejected
+  md <- data.frame(row.names = paste0("cell", seq_len(n)), z = rnorm(n))
+  rownames(features) <- paste0("spot", seq_len(n))
+  expect_error(DAssemble(features, coords = xy, metadata = md, enhancers = "WLX"),
+               "identical rownames")
+})
