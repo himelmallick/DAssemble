@@ -17,12 +17,15 @@ DAssemble(
   p_adj = "BY",
   enhancer_norm = "TSS",
   return_components = TRUE,
-  return_subensembles = FALSE
+  return_subensembles = FALSE,
+  coords = NULL,
+  spatial_args = NULL
 )
 }
 \arguments{
 \item{features}{A \code{MultiAssayExperiment} object, or a data.frame with samples
-in rows and features in columns.}
+in rows and features in columns. For spatial data, a \code{SpatialExperiment},
+or a data.frame / matrix of counts with spots in rows plus \code{coords}.}
 
 \item{metadata}{A data.frame with sample metadata. Leave as \code{NULL} when
 \code{features} is a \code{MultiAssayExperiment}; sample metadata is then taken from
@@ -70,13 +73,26 @@ result tables.}
 
 \item{return_subensembles}{Logical; if \code{TRUE}, return CCT sub-ensemble
 results for all available method subsets.}
+
+\item{coords}{Numeric matrix of spot coordinates, one row per spot. Giving
+\code{coords}, or passing a \code{SpatialExperiment} as \code{features}, runs the spatial
+analysis described below.}
+
+\item{spatial_args}{Optional named list of settings for spatial analyses:
+\code{sample_id} (metadata column identifying tissue sections), \code{graph}
+(\code{list(k = 6)}, nearest neighbours for the rank Moran's I enhancer),
+\code{gene_filter} (\code{list(min_spot_frac = 0.05, min_spots = 10, drop_mito = TRUE)}), \code{sample_combine} (\code{"CCT"} across sections, or \code{"none"}) and
+\code{size_factors} (\code{NULL}, \code{"libsize"}, \code{"scran"}, or a numeric vector with
+one value per spot; see the Spatial omics section).}
 }
 \value{
 A list containing the CCT-ranked joint results in \code{res}, the
 analyzed feature table in \code{features}, elapsed time in \code{Time.min}, and a
 named \code{components} list when \code{return_components = TRUE}. Each component is
 the standardized result table from one selected core method or enhancer.
-Optional CCT sub-ensemble results are returned in \code{ensembles}.
+Optional CCT sub-ensemble results are returned in \code{ensembles}. Spatial
+analyses return \code{res}, \code{Time.min}, \code{components}, optional \code{ensembles},
+and \code{by_sample} when several tissue sections are analyzed.
 }
 \description{
 The \code{DAssemble} function implements an ensemble strategy for differential
@@ -85,6 +101,69 @@ with up to three \emph{enhancer} models. Enhancers are simple, often nonparametr
 tests that provide complementary evidence. P-values from the core and
 enhancer models are combined using the Cauchy Combination Test (CCT).
 }
+\section{Spatial omics}{
+
+When \code{features} is a \code{SpatialExperiment} or \code{coords} is supplied,
+\code{DAssemble()} tests each feature for spatially variable expression (SVG
+detection) instead of a two-group difference. The null hypothesis is that
+expression is unrelated to location; every component returns a one-sided
+p-value. \code{expVar} and \code{random_effects} are not used.
+
+Spatial core methods (\code{core_method}):
+\itemize{
+\item \code{"nnSVG"}: nearest-neighbour Gaussian process (nnSVG) on logcounts.
+\item \code{"SpatialDE"}: Gaussian-process regression (spatialDE) on stabilized
+counts with log total counts regressed out.
+\item \code{"tpSVG"}: thin-plate spline count GAM (tpSVG), Poisson by default, with
+a log size-factor offset; at most one covariate.
+\item \code{"TweedSpot"}: self-adaptive spatial Tweedie GAM (TweedSpot) on counts.
+}
+
+Spatial enhancers (\code{enhancers}), the spatial counterparts of \code{LR}, \code{KS}
+and \code{WLX}:
+\itemize{
+\item \code{"LR"} (spatial logistic regression; detection): detection (count > 0)
+modelled with a thin-plate regression spline of the coordinates (basis
+size 10) and a log size-factor term, by default an offset with a
+complementary log-log link (\code{method_args$LR$depth = "covariate"} fits a
+coefficient instead, and \code{link = "logit"} is available); likelihood-ratio
+test of the spatial term. A feature is tested only when its detected and
+undetected spots each number at least 5 per spatial degree of freedom;
+otherwise \code{NA}.
+\item \code{"KS"} (kernel test; distribution): Hilbert-Schmidt independence test
+between normalized expression and the coordinates, Gaussian kernels with
+median-heuristic bandwidths and the gamma approximation, as in
+\code{dHSIC::dhsic.test(method = "gamma")}. All spots are used by default;
+time and memory grow with the square of the number of spots, so
+\code{method_args$KS$max_spots} can be set to test a fixed, seeded subsample
+(required above 20,000 spots).
+\item \code{"WLX"} (rank Moran's I; ranks): Moran's I of ranked normalized
+expression on a row-standardized k-nearest-neighbour graph, one-sided
+test under randomization, as in \code{spdep::moran.test(rank(y), listw)}.
+}
+
+One set of size factors, scaled to mean one, is shared by every core and
+enhancer (the LR offset, the KS and WLX residuals, nnSVG logcounts, the
+tpSVG offset, SpatialDE's regression and TweedSpot's \code{sizeFactor}). By
+default it is the \code{sizeFactor} column of the spot metadata when present
+(for example from \code{scuttle::logNormCounts()}), otherwise library size.
+\code{spatial_args$size_factors = "scran"} uses pooling-based deconvolution,
+which is less affected when a few strongly spatial genes dominate the
+counts; a numeric vector supplies your own.
+
+For spatial data, \code{enhancer_norm} sets the values that \code{KS} and \code{WLX}
+test: \code{"quantile"} (default; randomized quantile residuals from a per-gene
+negative binomial model with a size-factor offset, which removes
+spatially structured sequencing depth), \code{"logcounts"} or \code{"pearson"}
+(analytic Pearson residuals). \code{assay_name} names the count assay of a
+\code{SpatialExperiment} (default \code{"counts"}). TweedSpot with
+\code{method_args$TweedSpot$two_part = TRUE} already models presence/absence and
+should not be combined with \code{LR}. \code{KS} and \code{WLX} ignore \code{coVars}. Missing
+component p-values are dropped from a feature's combination, and component
+p-values are capped at 0.999 so that one uninformative component cannot
+force the joint p-value to 1.
+}
+
 \examples{
 features <- data.frame(
   taxon1 = c(12, 9, 11, 8, 25, 21, 23, 26),
@@ -108,5 +187,21 @@ result <- DAssemble(
   )
 )
 head(result$res)
+
+# Spatial omics: spatially variable genes on a 15 x 15 grid
+set.seed(1)
+grid <- expand.grid(x = seq_len(15), y = seq_len(15))
+n <- nrow(grid)
+counts <- matrix(rpois(n * 40, 5), nrow = n,
+                 dimnames = list(paste0("spot", seq_len(n)),
+                                 paste0("gene", seq_len(40))))
+counts[, 1] <- rpois(n, exp(0.5 + 0.1 * grid$x))
+spatial_result <- DAssemble(
+  features = as.data.frame(counts),
+  coords = as.matrix(grid),
+  core_method = NULL,
+  enhancers = c("KS", "WLX")
+)
+head(spatial_result$res)
 
 }

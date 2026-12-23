@@ -7,7 +7,8 @@
 #' enhancer models are combined using the Cauchy Combination Test (CCT).
 #'
 #' @param features A `MultiAssayExperiment` object, or a data.frame with samples
-#'   in rows and features in columns.
+#'   in rows and features in columns. For spatial data, a `SpatialExperiment`,
+#'   or a data.frame / matrix of counts with spots in rows plus `coords`.
 #' @param metadata A data.frame with sample metadata. Leave as `NULL` when
 #'   `features` is a `MultiAssayExperiment`; sample metadata is then taken from
 #'   `colData(features)`.
@@ -44,12 +45,81 @@
 #'   result tables.
 #' @param return_subensembles Logical; if `TRUE`, return CCT sub-ensemble
 #'   results for all available method subsets.
+#' @param coords Numeric matrix of spot coordinates, one row per spot. Giving
+#'   `coords`, or passing a `SpatialExperiment` as `features`, runs the spatial
+#'   analysis described below.
+#' @param spatial_args Optional named list of settings for spatial analyses:
+#'   `sample_id` (metadata column identifying tissue sections), `graph`
+#'   (`list(k = 6)`, nearest neighbours for the rank Moran's I enhancer),
+#'   `gene_filter` (`list(min_spot_frac = 0.05, min_spots = 10, drop_mito =
+#'   TRUE)`), `sample_combine` (`"CCT"` across sections, or `"none"`) and
+#'   `size_factors` (`NULL`, `"libsize"`, `"scran"`, or a numeric vector with
+#'   one value per spot; see the Spatial omics section).
+#'
+#' @section Spatial omics:
+#' When `features` is a `SpatialExperiment` or `coords` is supplied,
+#' `DAssemble()` tests each feature for spatially variable expression (SVG
+#' detection) instead of a two-group difference. The null hypothesis is that
+#' expression is unrelated to location; every component returns a one-sided
+#' p-value. `expVar` and `random_effects` are not used.
+#'
+#' Spatial core methods (`core_method`):
+#' * `"nnSVG"`: nearest-neighbour Gaussian process (nnSVG) on logcounts.
+#' * `"SpatialDE"`: Gaussian-process regression (spatialDE) on stabilized
+#'   counts with log total counts regressed out.
+#' * `"tpSVG"`: thin-plate spline count GAM (tpSVG), Poisson by default, with
+#'   a log size-factor offset; at most one covariate.
+#' * `"TweedSpot"`: self-adaptive spatial Tweedie GAM (TweedSpot) on counts.
+#'
+#' Spatial enhancers (`enhancers`), the spatial counterparts of `LR`, `KS`
+#' and `WLX`:
+#' * `"LR"` (spatial logistic regression; detection): detection (count > 0)
+#'   modelled with a thin-plate regression spline of the coordinates (basis
+#'   size 10) and a log size-factor term, by default an offset with a
+#'   complementary log-log link (`method_args$LR$depth = "covariate"` fits a
+#'   coefficient instead, and `link = "logit"` is available); likelihood-ratio
+#'   test of the spatial term. A feature is tested only when its detected and
+#'   undetected spots each number at least 5 per spatial degree of freedom;
+#'   otherwise `NA`.
+#' * `"KS"` (kernel test; distribution): Hilbert-Schmidt independence test
+#'   between normalized expression and the coordinates, Gaussian kernels with
+#'   median-heuristic bandwidths and the gamma approximation, as in
+#'   `dHSIC::dhsic.test(method = "gamma")`. All spots are used by default;
+#'   time and memory grow with the square of the number of spots, so
+#'   `method_args$KS$max_spots` can be set to test a fixed, seeded subsample
+#'   (required above 20,000 spots).
+#' * `"WLX"` (rank Moran's I; ranks): Moran's I of ranked normalized
+#'   expression on a row-standardized k-nearest-neighbour graph, one-sided
+#'   test under randomization, as in `spdep::moran.test(rank(y), listw)`.
+#'
+#' One set of size factors, scaled to mean one, is shared by every core and
+#' enhancer (the LR offset, the KS and WLX residuals, nnSVG logcounts, the
+#' tpSVG offset, SpatialDE's regression and TweedSpot's `sizeFactor`). By
+#' default it is the `sizeFactor` column of the spot metadata when present
+#' (for example from `scuttle::logNormCounts()`), otherwise library size.
+#' `spatial_args$size_factors = "scran"` uses pooling-based deconvolution,
+#' which is less affected when a few strongly spatial genes dominate the
+#' counts; a numeric vector supplies your own.
+#'
+#' For spatial data, `enhancer_norm` sets the values that `KS` and `WLX`
+#' test: `"quantile"` (default; randomized quantile residuals from a per-gene
+#' negative binomial model with a size-factor offset, which removes
+#' spatially structured sequencing depth), `"logcounts"` or `"pearson"`
+#' (analytic Pearson residuals). `assay_name` names the count assay of a
+#' `SpatialExperiment` (default `"counts"`). TweedSpot with
+#' `method_args$TweedSpot$two_part = TRUE` already models presence/absence and
+#' should not be combined with `LR`. `KS` and `WLX` ignore `coVars`. Missing
+#' component p-values are dropped from a feature's combination, and component
+#' p-values are capped at 0.999 so that one uninformative component cannot
+#' force the joint p-value to 1.
 #'
 #' @return A list containing the CCT-ranked joint results in `res`, the
 #'   analyzed feature table in `features`, elapsed time in `Time.min`, and a
 #'   named `components` list when `return_components = TRUE`. Each component is
 #'   the standardized result table from one selected core method or enhancer.
-#'   Optional CCT sub-ensemble results are returned in `ensembles`.
+#'   Optional CCT sub-ensemble results are returned in `ensembles`. Spatial
+#'   analyses return `res`, `Time.min`, `components`, optional `ensembles`,
+#'   and `by_sample` when several tissue sections are analyzed.
 #'
 #' @examples
 #' features <- data.frame(
@@ -75,6 +145,22 @@
 #' )
 #' head(result$res)
 #'
+#' # Spatial omics: spatially variable genes on a 15 x 15 grid
+#' set.seed(1)
+#' grid <- expand.grid(x = seq_len(15), y = seq_len(15))
+#' n <- nrow(grid)
+#' counts <- matrix(rpois(n * 40, 5), nrow = n,
+#'                  dimnames = list(paste0("spot", seq_len(n)),
+#'                                  paste0("gene", seq_len(40))))
+#' counts[, 1] <- rpois(n, exp(0.5 + 0.1 * grid$x))
+#' spatial_result <- DAssemble(
+#'   features = as.data.frame(counts),
+#'   coords = as.matrix(grid),
+#'   core_method = NULL,
+#'   enhancers = c("KS", "WLX")
+#' )
+#' head(spatial_result$res)
+#'
 #' @export
 DAssemble <- function(features,
                       metadata = NULL,
@@ -88,7 +174,60 @@ DAssemble <- function(features,
                       p_adj = "BY",
                       enhancer_norm = "TSS",
                       return_components   = TRUE,
-                      return_subensembles = FALSE) {
+                      return_subensembles = FALSE,
+                      coords = NULL,
+                      spatial_args = NULL) {
+
+  ##########################################
+  # Spatial omics: spatially variable genes #
+  ##########################################
+
+  spatial_cores <- c("nnSVG", "SpatialDE", "tpSVG", "TweedSpot")
+  if (!is.null(coords) || methods::is(features, "SpatialExperiment")) {
+    if (!missing(expVar)) {
+      warning("expVar is not used for spatial data: each feature is tested ",
+              "for spatial variation.")
+    }
+    if (!is.null(random_effects)) {
+      stop("random_effects are not supported for spatial data.")
+    }
+    if (!is.null(spatial_args) && !is.list(spatial_args)) {
+      stop("spatial_args must be a named list.")
+    }
+    allowed <- c("sample_id", "graph", "gene_filter", "sample_combine",
+                 "size_factors")
+    bad <- setdiff(names(spatial_args), allowed)
+    if (length(bad)) {
+      stop("Unknown spatial_args: ", toString(bad),
+           ". Allowed: ", toString(allowed))
+    }
+    spatial_norm <- if (missing(enhancer_norm)) "quantile" else tolower(enhancer_norm)
+    if (!spatial_norm %in% c("quantile", "logcounts", "pearson")) {
+      stop("For spatial data, enhancer_norm must be 'quantile', 'logcounts' ",
+           "or 'pearson'.")
+    }
+    return(do.call(DA_spatial_assemble, c(
+      list(
+        features = features,
+        coords = coords,
+        metadata = metadata,
+        core_method = core_method,
+        enhancers = enhancers,
+        coVars = coVars,
+        assay_name = assay_name %||% "counts",
+        enhancer_norm = spatial_norm,
+        method_args = method_args,
+        p_adj = p_adj,
+        return_components = return_components,
+        return_subensembles = return_subensembles
+      ),
+      spatial_args
+    )))
+  }
+  if (!is.null(core_method) && core_method %in% spatial_cores) {
+    stop("core_method '", core_method, "' is a spatial method: pass a ",
+         "SpatialExperiment as `features`, or supply `coords`.")
+  }
   
   ##################################
   # 0) Track time and match domain #

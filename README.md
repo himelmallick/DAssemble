@@ -523,3 +523,72 @@ res <- DAssemble(
   p_adj = "BH"
 )
 ```
+
+---
+
+## Spatial omics
+
+`DAssemble()` also detects spatially variable genes (SVGs). Pass a
+`SpatialExperiment` as `features` (or a spots x features table plus a
+`coords` matrix) and pick a spatial core method and spatial enhancers. Each
+feature is tested for whether its expression depends on location, and the
+core and enhancer p-values are combined with the Cauchy Combination Test.
+
+| Core method | Package | Model |
+|-------------|---------|-------|
+| `nnSVG`     | nnSVG (Bioconductor) | Nearest-neighbour Gaussian process on logcounts |
+| `SpatialDE` | spatialDE (Bioconductor) | Gaussian-process regression on stabilized counts |
+| `tpSVG`     | tpSVG (Bioconductor) | Thin-plate spline count GAM (one covariate at most) |
+| `TweedSpot` | TweedSpot (Bioconductor) | Self-adaptive spatial Tweedie GAM on raw counts |
+
+| Enhancer | Spatial counterpart of | Captures | Test |
+|----------|------------------------|----------|------|
+| `LR`  | Logistic regression | Detection | Detection (count > 0) with a thin-plate spline of the coordinates and log depth; likelihood-ratio test of the spatial term |
+| `KS`  | Kolmogorov–Smirnov | Distribution | Gaussian-kernel HSIC test of expression vs. location, gamma approximation (as `dHSIC::dhsic.test(method = "gamma")`) |
+| `WLX` | Wilcoxon | Ranks | Moran's I of ranked expression on a k-NN graph, one-sided (as `spdep::moran.test(rank(y), listw)`) |
+
+```r
+library(DAssemble)
+library(SpatialExperiment)
+
+res <- DAssemble(
+  spe,                          # SpatialExperiment with a "counts" assay
+  core_method = "nnSVG",
+  enhancers   = c("LR", "KS", "WLX"),
+  p_adj       = "BY",
+  spatial_args = list(sample_id = NULL),   # colData column for several sections
+  return_subensembles = TRUE    # every subset of core and enhancers
+)
+head(res$res)
+
+# without a SpatialExperiment
+res <- DAssemble(counts_df, metadata = spot_info, coords = xy,
+                 core_method = "tpSVG", enhancers = c("LR", "KS", "WLX"))
+```
+
+Notes:
+
+* `expVar` and `random_effects` are not used for spatial data. `KS` and
+  `WLX` test randomized quantile residuals from a per-gene negative binomial
+  model with a size-factor offset (`enhancer_norm = "quantile"`, the spatial
+  default), which keeps them calibrated when sequencing depth varies across
+  the tissue; `"logcounts"` and `"pearson"` are also available. `KS` and
+  `WLX` ignore `coVars`.
+* TweedSpot with `method_args = list(TweedSpot = list(two_part = TRUE))`
+  already models presence/absence, so leave out `LR` with it (`DAssemble()`
+  warns).
+* `LR` tests a feature only when its detected and undetected spots each
+  number at least 5 per spatial degree of freedom; features detected almost
+  everywhere return `NA` for `LR`. `method_args$LR$depth = "covariate"`
+  fits a coefficient for log depth instead of using it as an offset.
+* One set of size factors is shared by every core and enhancer. By default
+  it is the `sizeFactor` column of the `SpatialExperiment` when present,
+  otherwise library size; `spatial_args = list(size_factors = "scran")` uses
+  pooling-based deconvolution, and a numeric vector supplies your own.
+* `KS` uses every spot by default. Time and memory grow with the square of
+  the number of spots (about 0.3 s per gene at 3,000 spots); set
+  `method_args$KS$max_spots` to test a fixed, seeded subsample, which is
+  required above 20,000 spots.
+* Missing component p-values are dropped from the combination rather than
+  treated as 1, and component p-values are capped at 0.999 so one
+  uninformative component cannot force the joint p-value to 1.

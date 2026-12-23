@@ -1,7 +1,7 @@
 Package: DAssemble
 Type: Package
 Title: Ensemble Models for Differential Analysis
-Version: 1.1.0
+Version: 1.1.1
 Authors@R: 
     c(
         person("Ziyu", "Liu", email = "lclcencen@gmail.com", role = "aut"),
@@ -17,15 +17,20 @@ Description:
     and microbiome studies. It wraps a collection of popular DA/DE methods as core
     methods and combines them via Cauchy Combination Tests (CCT), optionally
     augmented by simple enhancers such as Wilcoxon, Kolmogorov–Smirnov, and
-    presence–absence logistic regression.
+    presence–absence logistic regression. For spatial omics, the same
+    interface detects spatially variable genes by combining a core method
+    (nnSVG, SpatialDE, tpSVG or TweedSpot) with spatial logistic regression,
+    kernel independence and rank Moran's I enhancers.
 License: MIT + file LICENSE
 Encoding: UTF-8
-biocViews: Software, StatisticalMethod, DifferentialExpression, RNASeq, SingleCell, Microbiome, Normalization, Regression
+biocViews: Software, StatisticalMethod, DifferentialExpression, RNASeq, SingleCell, Microbiome, Normalization, Regression, Spatial, Transcriptomics
 Depends: 
     R (>= 4.6.0)
 Imports:
     stats,
     utils,
+    methods,
+    Matrix,
     dplyr,
     MultiAssayExperiment,
     SummarizedExperiment
@@ -59,7 +64,18 @@ Suggests:
     phyloseq,
     S4Vectors,
     testthat (>= 3.0.0),
-    boot
+    boot,
+    SpatialExperiment,
+    nnSVG,
+    spatialDE,
+    tpSVG,
+    TweedSpot,
+    mgcv,
+    BiocParallel,
+    BiocNeighbors,
+    RANN,
+    dHSIC,
+    spdep
 Roxygen: list(markdown = TRUE)
 VignetteBuilder: knitr
 URL: https://github.com/himelmallick/DAssemble

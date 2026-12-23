@@ -1,3 +1,45 @@
+DAssemble 1.1.1
+=================
+
+* `DAssemble()` now handles spatial omics: when `features` is a
+  `SpatialExperiment` or `coords` is supplied, it tests each feature for
+  spatially variable expression (SVG detection), combining one core SVG method
+  with up to three spatial enhancers through the Cauchy Combination Test. New
+  arguments `coords` and `spatial_args` (`sample_id`, `graph`, `gene_filter`,
+  `sample_combine`); the existing interface is unchanged.
+* Spatial core methods: `nnSVG`, `SpatialDE` (via the spatialDE Bioconductor
+  wrapper), `tpSVG` and `TweedSpot`.
+* Spatial enhancers, the spatial counterparts of `LR`, `KS` and `WLX`:
+  - `LR`: spatial logistic regression on detection, with a thin-plate spline
+    of the coordinates and a log size-factor term (offset with a
+    complementary log-log link by default, or a fitted covariate), tested by
+    a likelihood-ratio test.
+  - `KS`: Gaussian-kernel Hilbert-Schmidt independence test between
+    expression and location with the gamma approximation, as in
+    `dHSIC::dhsic.test(method = "gamma")`, computed internally with the
+    coordinate kernel built once; every spot is used unless
+    `method_args$KS$max_spots` asks for a seeded subsample (required above
+    20,000 spots).
+  - `WLX`: one-sided Moran's I on ranked expression over a k-nearest-neighbour
+    graph, as in `spdep::moran.test(rank(y), listw)`.
+* `KS` and `WLX` test randomized quantile residuals from a per-gene negative
+  binomial model with a size-factor offset (`enhancer_norm = "quantile"`, the
+  spatial default). In null simulations with spatially structured depth this
+  kept both at the nominal false-positive rate, where logcounts (KS up to 75%
+  at alpha = 0.05) and Pearson residuals (about 12%) did not.
+* One set of size factors is shared by every spatial core and enhancer:
+  the `sizeFactor` column of a `SpatialExperiment` when present, otherwise
+  library size, or `spatial_args$size_factors = "scran"` / a numeric vector.
+* Supports covariates, multiple tissue sections, a shared gene filter,
+  `method_args` routing and CCT sub-ensembles for spatial data.
+* Spatial combinations drop missing component p-values and cap component
+  p-values at 0.999, so one uninformative component cannot force the joint
+  p-value to 1 (type I error unchanged in null simulations).
+* The spatial `LR` enhancer defaults to a basis size of k = 10 and tests a
+  feature only when its detected and undetected spots each number at least 5
+  per spatial degree of freedom; this held the type I error at 0.05 in null
+  simulations where larger bases were anti-conservative.
+
 DAssemble 0.99.5
 =================
 
